@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sala de chat</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;background:linear-gradient(160deg,#1b1140,#3a1670 55%,#7a1f6b);color:#fff;font:16px/1.4 system-ui,sans-serif}
+h1{margin:0;padding:16px 16px 2px;font-size:30px}
+#estado{margin:0;padding:0 16px 8px;font-size:13px;color:#cdbdf5}
+#lista{flex:1;overflow-y:auto;padding:12px 16px}
+.m{width:fit-content;max-width:85%;background:#fff;color:#201338;padding:10px 14px;border-radius:20px 20px 20px 6px;margin-bottom:10px;overflow-wrap:anywhere;white-space:pre-wrap;box-shadow:0 6px 16px #0004;animation:entra .25s ease-out}
+.m b{display:block;font-size:13px}
+.m img,.m video{display:block;max-width:100%;max-height:320px;border-radius:12px;margin:4px 0}
+@keyframes entra{from{opacity:0;transform:translateY(10px)}}
+@media (prefers-reduced-motion:reduce){.m{animation:none}}
+form{display:grid;gap:8px;padding:14px;background:#ffffff1a;border-radius:24px 24px 0 0}
+input,button{font:inherit;padding:11px 16px;border:0;border-radius:22px;min-width:0}
+input{background:#fff;color:#201338}
+#archivo{background:#ffffff26;color:#fff;font-size:14px}
+#archivo::file-selector-button{border:0;border-radius:14px;padding:6px 12px;background:#ffd84d;color:#2b2300;font-weight:700}
+button{background:linear-gradient(90deg,#ff4f8b,#ff8a3d);color:#1b1140;font-weight:800}
+button:disabled{opacity:.6}
+</style>
+</head>
+<body>
+<h1>💬 Sala de chat</h1>
+<p id="estado" role="status">Conectando…</p>
+<main id="lista"></main>
+<form id="f">
+<input id="apodo" placeholder="Tu apodo" maxlength="30" required>
+<input id="texto" placeholder="Escribe un mensaje" maxlength="500">
+<input id="archivo" type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime">
+<button id="enviar">Enviar</button>
+</form>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// PEGA AQUÍ LOS DATOS DE TU PROYECTO
+const URL_PROYECTO = 'https://fjcwwqvicqwyidntvlag.supabase.co';
+const CLAVE_PUBLICA = 'sb_publishable_pTgosfeLNCuqj23MMkK0bQ_uf3W6m53';
+
+const $ = id => document.getElementById(id);
+const db = supabase.createClient(URL_PROYECTO, CLAVE_PUBLICA);
+const vistos = new Set();
+
+function mostrar(m) {
+  if (vistos.has(m.id)) return;
+  vistos.add(m.id);
+  const caja = document.createElement('div'), nombre = document.createElement('b');
+  caja.className = 'm';
+  nombre.textContent = m.apodo;
+  const tono = [...m.apodo].reduce((t, c) => t + c.codePointAt(0), 0) % 360;
+  nombre.style.color = `hsl(${tono} 70% 38%)`;
+  caja.append(nombre);
+  if (m.archivo) {
+    const video = /\.(mp4|webm|mov)$/i.test(m.archivo);
+    const media = document.createElement(video ? 'video' : 'img');
+    media.src = db.storage.from('archivos').getPublicUrl(m.archivo).data.publicUrl;
+    if (video) { media.controls = true; media.playsInline = true; }
+    caja.append(media);
+  }
+  caja.append(m.texto || '');
+  $('lista').append(caja);
+  $('lista').scrollTop = $('lista').scrollHeight;
+}
+
+async function cargar() {
+  const { data, error } = await db.from('mensajes').select('*').order('id', { ascending: false }).limit(100);
+  if (error) { $('estado').textContent = 'No se pudo conectar. Revisa la URL y la clave.'; return; }
+  data.reverse().forEach(mostrar);
+  $('estado').textContent = 'Conectado';
+}
+
+db.channel('sala')
+  .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mensajes' }, p => mostrar(p.new))
+  .subscribe();
+cargar();
+
+$('f').onsubmit = async e => {
+  e.preventDefault();
+  const apodo = $('apodo').value.trim(), texto = $('texto').value.trim(), file = $('archivo').files[0];
+  if (!apodo || (!texto && !file)) return;
+  $('enviar').disabled = true;
+  $('estado').textContent = 'Enviando…';
+  try {
+    let archivo = null;
+    if (file) {
+      const ext = file.name.split('.').pop().toLowerCase();
+      archivo = crypto.randomUUID() + '.' + ext;
+      const { error } = await db.storage.from('archivos').upload(archivo, file);
+      if (error) throw error;
+    }
+    const { error } = await db.from('mensajes').insert({ apodo, texto, archivo });
+    if (error) throw error;
+    $('texto').value = '';
+    $('archivo').value = '';
+    $('estado').textContent = 'Conectado';
+  } catch (err) {
+    $('estado').textContent = 'No se envió: ' + err.message;
+  }
+  $('enviar').disabled = false;
+};
+</script>
+</body>
+</html>
